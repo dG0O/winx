@@ -1,6 +1,9 @@
 # HDH-001 driver porting goal
 
-The goal is a usable Windows 11 ARM64 Home system on Switch Lite HDH-001:
+Current power/tool rows below were updated2026-11-15. Earlier dated driver
+inventories are historical; use the [current DVFS record](power-performance.md#current-dvfs-integration--2026-11-15) for the active pairing.
+
+The goal is a usable Windows 11 ARM64 system on Switch Lite HDH-001:
 adapt the applicable upstream drivers and add Wi-Fi using Switchroot's Linux
 implementation and board descriptions as hardware references. A successful
 build or package installation is not hardware acceptance.
@@ -12,65 +15,95 @@ Ubuntu, Android, emuMMC and WINARM data must be preserved.
 
 ## Current work and acceptance
 
-The owner has now prioritized **retained-memory sleep and direct power-button
-wake, without returning through Hekate**. Implement Tegra SC7 through the
-appropriate Windows power-management path; SC7 is not an ACPI "S7" state.
-S4 hibernation has been cancelled and its implementation removed. Also fix
-Bluetooth initialization and resume recovery, repeated display-off/on stalls,
-and the performance regression when FAT32 is visible. Build, sign and install
-the coherent update on the existing card, including the FAT32-visible SDR104
-profile and its matching BL33. The owner has now requested the matched hidden
-profile for comparison after recurring roughly one-minute stalls. Keep both
-source profiles and investigate visible-FAT performance; preserve all card data.
-The long-term SD goal also includes **Windows DDR200**, porting Switchroot L4T
-Linux's automatic card detection, tuning checks and SDR104 fallback below.
-Code completion, build/signature checks and physical acceptance are separate.
-The installed 0.4.2.0 package is the hidden-FAT SDR104 comparison. It removes
-the retired T214 dump/hibernate path while retaining the
-512 KiB runtime DMA limit and both partition views. The matching BL33 removes
-the S4 ACPI object and temporary hiber-header screen. ARM64 builds, signed
-catalog membership and both partition-profile host checks pass. The package
-and BL33 were installed and read back on 2026-11-07. Hibernation, its RunOnce
-setup and pending resume request were removed; the 3.7 GiB hiberfile was deleted.
-The power button now requests Sleep (action 1). This policy change is not SC7
-acceptance; the complete direct-wake path remains unfinished.
-The experimental processor PEP previously prevented cold boot with
-`0xc000000f`; disabling it allowed the owner to reach the desktop. Its loader
-failure must be resolved before using it for retained-memory sleep. The PMIC
-wake resources remain independent of that backend. SC7 direct sleep/wake,
-repeated display restoration and Bluetooth recovery are not implemented and
-accepted as a complete system yet.
+The previous **INACCESSIBLE_BOOT_DEVICE** regression followed
+installing Bluetooth 1.0.0.18 with FAT32-visible DDR200 0.5.0.1. The owner
+confirmed the stop code in a photograph. Offline logs stop before the update;
+crash dumps/error logging were disabled, so the failing operation is not yet
+known. The 0.5.0.3 update below restored desktop boot. Actual DDR200 activation
+and physical fallback still need runtime evidence; the stop code alone did
+not establish the failing operation.
 
-On 2026-11-07, fan 1.0.0.6 passed one display-off/on cycle, but the owner then
-reported lock-screen/black-screen stalls after repeated cycles. Windows recorded
-Modern Standby transitions with no DRIPS residency. The returned Bluetooth
-record has SafeMode=0 and BootPending=0; patch download stopped at record 150,
-yet 1.0.0.15 incorrectly published a usable radio with no HCI event replies.
-These regressions remain open until the replacement is tested on the Lite.
+The November 7 **SD 0.5.0.3 + Bluetooth 1.0.0.19** update restored boot.
+The SD change fixes a reproduced defect: private reset-all during DDR200
+fallback cleared SDPORT's interrupt masks without restoring them. The focused
+regression failed before the fix and passed after it in both partition views.
+ARM64 builds, signatures and installed SYS/INF/CAT readbacks passed. Existing
+boot/firmware files, other drivers, service start settings and Bluetooth pairing
+state were retained. The owner subsequently confirmed **desktop boot and working Bluetooth**.
+Later runtime records are described below. The observed boot recovery does
+not prove which failed operation triggered the earlier blue screen.
 
-The candidate now includes runtime display-idle policies for SIO 0.2.4 and
-touch 1.0.1.1. They stop their polling through existing KMDF D0 callbacks and
-request asynchronous D0 on display-on. The PMIC button provides wake input.
-The firmware and remaining driver packages build; native catalog/signature
-checks and focused host tests are separate from physical acceptance.
+The November 12/13 follow-up found a bound SD INF still labelled **0.4.0.1**,
+but a different active SYS containing DDR200 code. Both files were backed up
+separately. The driver recorded `Ddr200Fallbacks=1`, `Ddr200Window=1`,
+`Ddr200Status=0xc0000185` and successful SDR104 recovery. The later capability
+cache was empty; that does not establish that the card never advertised DDR200.
+The **0.5.1.1** update adds crash-dump takeover from SDR104/DDR200 and retains
+capability, tuning sample count and timeout evidence across fallback.
+The signed package passed native Inf2Cat checks and installation returned
+3010 (reboot required). After the planned restart, **0.5.1.1 / oem89.inf /
+Code 0** and its exact SYS hash were verified at 00:54 UTC. An 8 MiB
+write/flush/readback passed. The new record confirms advertised DDR200
+capability, **128 samples / 1 timeout / 1-tap window**, followed by successful
+SDR104 recovery. Thus the scan was not cut short after one sample; the narrow
+window's hardware/configuration cause remains unproven. No new volmgr event
+was found by 00:55 UTC, but actual dump capture has not been tested.
+[0.5.1.1 storage evidence](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/Tegra210Sdhc/README.md#ddr200-fallback-evidence-0511)
+
+The current **0.5.1.2 / oem90.inf / Code 0** package adds explicit controller
+readbacks at the DDR tuning command/clock boundaries and retains per-tap
+passing/response bitmaps. The final 2026-11-12 **17:48 PST** boot
+(2026-11-13 **01:48 UTC**) recorded passing taps **30 and 77**, all 128
+buffer-ready responses, no timeout, a longest run of one, and successful
+SDR104 recovery. The 8 MiB WriteThrough/flush/SHA-256 readback test passed;
+ADMA errors were zero and no volmgr event appeared in the checked boot log.
+The same boot verified **SwitchFan 1.0.0.13 / oem91.inf**, with default CPU
+target and actual readback **1497.6 MHz** and CPU error zero. The original
+1996800-kHz firmware request is retained separately as `CpuHandoffKhz`.
+Partitions, RAM requests, the other fan settings and power settings were
+unchanged. These checks establish normal storage operation and the new CPU
+target, not active DDR200 or actual crash-dump capture.
+[Current storage evidence](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/Tegra210Sdhc/README.md#0512-installation-and-runtime-result)
+
+FAT32 remains visible. The latest comparison found no clear responsiveness
+difference between views; both profiles remain available and performance
+investigation is deferred.
+
+SC7 retained-memory deep-sleep development is paused.
+Its experimental code is preserved **only on
+[`sc7-test`](https://github.com/ruje0504-2/winx/tree/sc7-test)**, paired with the
+[driver branch](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/tree/sc7-test).
+The default branches exclude the experimental BL31 context patches, sleep/wake
+ACPI flags, processor PEP and input runtime-idle changes. Detailed sleep work
+remains in that branch's existing power notes. SC7 is not an ACPI "S7" state
+and has not passed a complete physical sleep/wake cycle. S4 stays cancelled;
+its ACPI object, setup and header probe remain removed. The new SD crash-dump
+path does not enable Windows hibernation or establish S4 resume support.
+
+On 2026-11-08, the owner confirmed that **switchpwrbtn 1.0.0.4** restores the display and normal input after repeated short power-button screen-off/wake cycles. Runtime counters recorded **12 Power Down reports and 12 Wake Up reports**; Windows recorded paired Modern Standby entry/exit events and SSH remained reachable after wake.
+This is the tested **S0 Modern Standby screen-off/wake** path. It is not SC7 deep sleep or S4 hibernation. Long-duration idle and the Windows sleep-menu entry path are not established by this short-button test.
+A later long screen-off session on battery hung and required a forced power-off. Events record a Power Button standby exit after about 43 minutes, followed by an unexpected restart; the failing component remains unidentified.
+The tested [1.0.0.4 source](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/tree/hdh001-winarm-bounded-write/drivers/SwitchPowerButton) is included in the default driver branch and the paired firmware submodule. Install the rebuilt 1.0.0.4 package to use the correction.
 
 | Area | Evidence / current gap | Acceptance |
 |---|---|---|
-| SD / boot | Both partition views booted; hiding FAT32 improved responsiveness on the earlier PIO build. The installed 0.4.2.0 comparison hides FAT32, removes S4 support and retains SDR104, range filtering and the 512 KiB runtime DMA limit; the visible profile remains available in source. | Diagnose the recurring roughly one-minute stalls. Keep BL33 and the miniport on the same layout. |
-| SD DDR200 | Planned; current Windows packages use SDR104. Use Switchroot L4T Linux's card capability detection and Tegra manual-tuning policy. | Supported cards enter DDR200; unsupported cards or failed initialization/tuning recover to SDR104 automatically. Verify actual timing, read/write integrity, fallback and sleep/wake without changing partition data. |
-| GPIO / I2C / touch | Shared controllers loaded; Lite touch clicks work | Touch press/release and three-point check, without stuck contacts |
-| CPU / fan / EMC | CPU 1996.8 MHz; fan turns; RAM 1866 MHz after BPMP rounding | Readback and thermal behavior; 2100 MHz remains a separate unmet target |
-| Backlight / wake | Brightness and one screen-off fan cycle passed. Repeated cycles can freeze the lock screen or leave a black screen with cursor. Fan 1.0.0.7 removes synchronous registry writes from the display notification lock. | Repeated display-off/on and unlock without stalls; pending physical test. |
+| SD / boot | Signed FAT32-visible **0.5.1.2 / oem90.inf / Code 0**, active SYS hash and restart were verified. Existing BL33 and partition extents were retained; Bluetooth remains 1.0.0.19. | 8 MiB write/flush/readback passed. This is storage validation, not a new GPU desktop acceptance. |
+| SD DDR200 | Capability advertised; 128 samples, 0 timeouts, isolated passing taps 30 and 77, longest run 1 tap. The eight-tap gate rejected this result and recovered to **SDR104 / 199.68 MHz**. | Fallback and subsequent storage operation observed. Active DDR200, the narrow-window cause and sustained throughput remain unverified. |
+| SD crash dumps | **0.5.1.2** retains bounded PIO takeover from SDR104/DDR200 and card/partition identity checks. No volmgr event was found in the final combined validation boot. | No actual crash dump has been generated; absence of initialization errors is not dump-capture acceptance. |
+| GPIO / I2C / touch | Installed GPIO **1.0.0.4**, I2C **1.0.0.5**, Lite touch **1.0.1.2**. Default touch source remains 1.0.1.0; experimental context restoration is isolated on sc7-test. | Earlier touch clicks passed. The newer package inventory is not a fresh press/release or three-point test. |
+| CPU / fan / EMC | Fan33/Core7 installed; seven power and three fan choices saved independently. Trained204/1331.2/1600/2500MHz; Noble ACTMON IRQ and CPU/display floors. | Code0, real IRQ,532 completed transitions and errors0 verified; owner manual testing passed. No duration-specific or exhaustive stress result claimed. [Current evidence](power-performance.md#current-dvfs-integration--2026-11-15) |
+| Backlight / S0 wake | Installed switchpwrbtn1.0.0.7 polling/core-voltage implementation. Earlier short-button result belongs to1.0.0.4. | SC7 remains disabled; no new long-duration idle or deep-sleep acceptance. |
 | Audio | Owner confirmed audible output after the pad/1.0.0.9 update; headphones and jack switching remain untested | Audible stereo speakers, headphones and jack switching; no added boot test tone |
-| Battery / RTC / buttons | Before the combined update, the Lite reported battery capacity, voltage and changing power state. The RTC read succeeded and restored system time from its saved offset. The power-button driver recorded a press and a submitted HID report. | Confirm volume-button input and observe charging transitions with the new Lite PD profile. |
-| Bluetooth | Discovery and shutdown passed with 1.0.0.15 once; a later partial firmware download was falsely reported as success. Candidate 1.0.0.17 fixes failure handling and retained-patch/baud checks. | Repeated discovery and sleep/resume, preserving working shutdown. |
+| Battery / RTC / buttons | Battery1.0.0.14 and power-button1.0.0.7 installed; earlier RTC1.0.0.3 inventory retained. Fresh signed battery-current and net-watt telemetry verified. | No new RTC/button acceptance from this update; charging telemetry does not measure AC total power. |
+| Charge termination | Battery1.0.0.14 retains hardware termination/safety timer;85%limit uses80–90%hysteresis, persisted independently of tray lifetime. | Full charge/recharge cycle remains unverified. [Current tools and policy](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/docs/hdh001/dvfs-tray.md) |
+| Bluetooth | Installed 1.0.0.19 retains the bounded PH4 reset/full-probe retry and prepares UART-D before HCI access. Host tests, signatures and readback pass; the owner confirmed Bluetooth working. | Bluetooth works in the observed boot; verify repeated startup and sleep/resume separately. |
 | USB-C host | ARM64 host firmware and signed mailbox/PD packages deployed to the card. Switchroot Ubuntu enumerated both root hubs on this Lite. Windows hardware test pending. | Enumerate a peripheral through USB-C in Windows. |
-| Built-in controls / motion | Windows enumerated the HID gamepad and mouse and received SIO input. Version 0.2.3 provides Capture, Plus, right-stick scrolling, middle click and D-pad keyboard arrows. Candidate 0.2.4 retains those mappings and adds display-driven runtime idle. | Confirm desktop navigation, in-game controls and motion on the Lite. [Mapping](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/SwitchSensor/README.md) |
-| Wi-Fi | SwitchWifi 0.5.5 automatically reconnected to WPA2-Personal, obtained a DHCP lease and default gateway, and reached the Internet on trimmed Pro. | Measure sustained traffic and group rekey. |
+| Built-in controls / motion | Installed **SwitchSio 0.2.5.0**; default source remains **0.2.3.0**. Windows previously enumerated HID gamepad/mouse and received SIO input. Capture, Plus, scrolling, middle click and D-pad mappings are documented. | The installed version is not a new functional acceptance of each mapping, games or motion. [Mapping](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/SwitchSensor/README.md) |
+| Wi-Fi | **SwitchWifi 0.5.8.0**, `oem5.inf`, Code 0, full SYS SHA-256 `332273de65d52202bd7af3b7f99f2dea96a056db706858763a7f1af948c5c7b2`. Selected after the November 29 DMA-ownership repair and rechecked in the November 30 GPU trial. Shared source now follows `fbc9fb24fb24`; the old November 13 0.5.7 inventory is historical. [Acceptance receipt](https://github.com/ruje0504-2/mesa-switch-woa/blob/d6672c8042911cfac4ce0465896e3093f73f5ab4/tegra-x1-wddm/docs/four-board-lite-20261130/permanent-permission.json) | Recorded transfer/rebind/rollback checks apply to the accepted Lite package. Sustained traffic, repeated reconnects, group rekey and other models remain separately unverified. |
 | Paging | Returned card contains a 512 MiB pagefile; 2048 MB maximum retained and TempPageFile absent | Persistent pagefile creation without the startup warning |
 | Display output | The owner confirmed a working landscape desktop on trimmed Pro. | Preserve working landscape output. |
-| 3D graphics | Windows uses CPU software rendering. The GM20B Vulkan driver is in early bring-up. | Verify GPU readback, Vulkan drawing and window presentation in order. [GPU driver status](../gpu-vulkan/STATUS.md) |
-| Power lifecycle | The owner confirmed normal shutdown with complete power removal after SwitchBattery 1.0.0.8, with Wi-Fi, Bluetooth, audio and gamepad enabled. Native restart also passed on the normal R6 firmware without fan pulses. | Shutdown and native restart passed on the tested Lite. [Power status](power-performance.md) |
+| 3D graphics | Native Vulkan triangle readback and Display-class Code 0 passed on the Lite with experimental builds. | Active WDDM panel presentation and DWM acceleration are in development. [GPU status](https://github.com/ruje0504-2/mesa-switch-woa/blob/main/tegra-x1-wddm/docs/STATUS.md) |
+| Power lifecycle | The owner confirmed normal shutdown with complete power removal after SwitchBattery 1.0.0.8, with Wi-Fi, Bluetooth, audio and gamepad enabled. BL31 r8 returned Restart directly to the Windows entry and cold power-on opened Hekate. | Shutdown and native restart passed on the tested Lite. [Power status](power-performance.md) |
 
 ## USB-C host on HDH-001
 
@@ -96,16 +129,17 @@ The combined build adds `SWITCH_LITE_SIO=1` for the separate Lite UART-C control
 
 ## Execution order
 
-1. Prioritize genuine retained-memory sleep: short power-button press sleeps;
-   the next press restores the same session directly, without Hekate. Complete
-   the Windows power integration, SC7 firmware/context preservation and PMC
-   wake routing. Do not treat screen-off, CPU idle or power-off as SC7 acceptance.
-2. Complete peripheral quiescence and display/storage/Bluetooth restoration,
-   preserving working shutdown/restart; verify repeated sleep and direct wake.
-3. Measure the recurring SD stalls and optional FAT32-visible behavior. Keep
-   the requested hidden-FAT comparison and both source profiles available.
-4. Implement Windows DDR200 with the detection, tuning and fallback contract
-   below, then build, sign, install and verify it on the Lite.
+1. Preserve installed SD 0.5.1.2, SwitchFan 1.0.0.13 with default CPU
+   1497.6 MHz, Bluetooth 1.0.0.19, FAT32 visibility and all physical
+   partitions. Its boot/readback result is separate from historical
+   0.5.0.3 desktop acceptance and future GPU trials.
+2. Investigate the recorded one-tap DDR200 window separately; do not weaken
+   qualification or confuse SDR104 fallback with active DDR200. Validate
+   actual crash capture separately from normal storage I/O.
+3. SC7 work is paused on the paired `sc7-test` branches. Resume only when
+   requested. Keep
+   its platform and input-power experiments out of normal builds and updates.
+4. Keep visible-FAT performance investigation deferred; retain both profiles.
 
 ## Windows DDR200 goal
 
@@ -113,6 +147,27 @@ Reference Switchroot L4T Linux kernel commit
 `2d0059fd3167a8df756de2aa0489d4aa70a9fc15`, especially
 [SD mode selection and fallback](https://github.com/CTCaer/switch-l4t-kernel-4.9/blob/2d0059fd3167a8df756de2aa0489d4aa70a9fc15/drivers/mmc/core/sd.c#L519)
 and [Tegra DDR200 manual tuning](https://github.com/CTCaer/switch-l4t-kernel-4.9/blob/2d0059fd3167a8df756de2aa0489d4aa70a9fc15/drivers/mmc/host/sdhci-tegra.c#L1693).
+
+The **0.5.1.2** package is built with `NV_T214_DDR200=1`. Completed SCR/CMD6
+reads feed the SD 6.x/vendor-function-14 gate. It verifies SDR104, switches
+the card's command system and host DDR signaling, tunes 128 taps at a
+399.36 MHz module / 199.68 MHz card clock, and compares four WINARM boot-sector
+readbacks before normal I/O. Failed setup triggers one bounded SDR104
+reinitialization and identity check. A changed CID/RCA blocks ordinary I/O
+until fresh SDPORT enumeration; those identity-mismatch cases are host-model
+tests. Successful physical fallback and subsequent storage I/O are recorded above.
+Host fault tests cover both partition views, narrow windows, timeouts,
+corrupted readbacks and clock limits. ARM64 builds and signed package checks
+pass. The earlier 0.5.0.1 combination failed with INACCESSIBLE_BOOT_DEVICE;
+0.5.0.3 restores the event masks after private recovery. Its physical boot
+result passed with working Bluetooth. This is not proof of active DDR200
+or throughput acceptance. The newer 0.5.1.1 diagnostics distinguish a full
+narrow scan from early tuning termination and preserve the original capability
+result after recovery. Version 0.5.1.2 adds per-tap maps and posted-write
+ordering tests; even its zero-timeout physical scan had only isolated passing
+taps. This cannot identify the card's limitation or justify weakening the
+eight-tap threshold.
+[Implementation and diagnostics](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/Tegra210Sdhc/README.md#t214-ddr200-candidate-0501)
 
 - Detect the SD specification revision and vendor command-system capability
   from SCR/CMD6 responses; do not assume support from branding or capacity.

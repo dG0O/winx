@@ -21,7 +21,7 @@ This is a source-based development port. A first installation requires firmware 
 
 You need a Switch Lite that already boots Hekate, a card reader, a backup of the existing card, and an ARM64 Windows maintenance environment with DISM, BCDBoot and BCDEdit. Native ARM64 WinPE is used for offline servicing. A Mac can prepare source and copy FAT32 boot files; its normal NTFS mount cannot install Windows drivers.
 
-The Windows drivers are maintained in the [driver repository](https://github.com/ruje0504-2/Windows-for-Switch-Drivers). `WindowsDrivers` is a Git submodule pinned to the revision used by this firmware checkout. Create a build workspace and initialize the submodule:
+The Windows driver source used for the Lite build is included at `WindowsDrivers/t214/Hoag/`. The Erista/T210 snapshot is separate at `WindowsDrivers/t210/Icosa/`. Create a build workspace and clone WinX; the driver sources no longer require a separate checkout or a WindowsDrivers submodule:
 
 ```sh
 mkdir switch-lite-build
@@ -30,7 +30,7 @@ git clone --branch hdh001-hekate-sd --recurse-submodules \
   https://github.com/ruje0504-2/winx.git NintendoSwitchPkg
 ```
 
-The shell examples below start in `switch-lite-build`, the directory containing `NintendoSwitchPkg`, unless a command explicitly changes directory. Use a workspace path without spaces. For an existing checkout, place it at `NintendoSwitchPkg` in this layout and run `git -C NintendoSwitchPkg submodule update --init WindowsDrivers`. Run that command again after pulling a new WinX revision to select its recorded driver revision. The Lite build selects `drivers/SwitchLiteTouch`, which matches SWOA0502; the original SwitchTouch driver remains available for the upstream hardware.
+The shell examples below start in `switch-lite-build`, the directory containing `NintendoSwitchPkg`, unless a command explicitly changes directory. Use a workspace path without spaces. The `efifs` submodule is optional and read-only. The [paired Lite driver revision](../../WindowsDrivers/README.md#companion-lite-driver-revision) is an optional checkout for reproducing the November hardware results. The Lite Windows build selects `WindowsDrivers/t214/Hoag/drivers/SwitchLiteTouch`, which matches SWOA0502; the original SwitchTouch implementation remains in the T210 snapshot.
 
 The current target generator supports this specific layout:
 
@@ -48,19 +48,19 @@ After preparing the layout, save a complete card image as `card-backup.img` in t
 
 ```sh
 mkdir -p NintendoSwitchPkg/docs/hdh001-home/generated
-python3 NintendoSwitchPkg/WindowsDrivers/drivers/Tegra210Sdhc/winarm/configure-target.py \
-  card-backup.img NintendoSwitchPkg/docs/hdh001-home/generated/target
+python3 NintendoSwitchPkg/WindowsDrivers/t214/Hoag/drivers/Tegra210Sdhc/winarm/configure-target.py \
+  card-backup.img NintendoSwitchPkg/docs/hdh001-home/generated/target --expose-fat32
 cp NintendoSwitchPkg/docs/hdh001-home/generated/target/winarm-target.h \
-  NintendoSwitchPkg/WindowsDrivers/drivers/Tegra210Sdhc/src/winarm-target.h
+  NintendoSwitchPkg/WindowsDrivers/t214/Hoag/drivers/Tegra210Sdhc/src/winarm-target.h
 ```
 
-The output directory `generated/target` must not already exist. Build **both BL33 and nvtsdhc from this same header** using the [build reference](#firmware-and-driver-build-reference). BL33 includes it through `Include/LiteSdTarget.h`; a separate firmware copy is not needed. Keep the generated card identity private.
+The example selects the currently tested FAT32-visible view. Omit `--expose-fat32` for WINARM only. The output directory `generated/target` must not already exist. Build **both BL33 and nvtsdhc from this same header** using the [build reference](#firmware-and-driver-build-reference). BL33 includes it through `Include/LiteSdTarget.h`; a separate firmware copy is not needed. Keep the generated card identity private.
 
-By default, firmware and Windows present only WINARM as an active MBR partition. Hekate still uses the physical FAT32 partition. `--expose-fat32` retains the experimental two-volume option; it caused noticeable desktop lag on the test Lite. Keep the default WINARM-only profile unless investigating that option. Changing the presented view does not modify the physical partition table.
+By default, firmware and Windows present only WINARM as an active MBR partition. Hekate still uses the physical FAT32 partition. `--expose-fat32` selects the two-volume profile currently used by the owner. The latest comparison did not establish a clear responsiveness difference between the two views. Changing the presented view does not modify the physical partition table.
 
 ## 2. Assemble the complete driver kit
 
-Use the matching ARM64 firmware and signed drivers. Each driver directory must contain its final `.inf`, `.sys` and `.cat`; signing the SYS must precede catalog generation. The installation scripts expect these directory names:
+Use the matching ARM64 firmware and signed drivers. The accepted Lite Wi-Fi package is **switchwifi 0.5.8.0** (`oem5.inf`, Code 0), confirmed again in the November 30 GPU trial. The older storage/Bluetooth inventory described here recorded **nvtsdhc 0.5.1.1** and **switchbt 1.0.0.19**; later storage validation is listed in the porting table. [Exact current Wi-Fi hash](https://github.com/ruje0504-2/mesa-switch-woa/blob/d6672c8042911cfac4ce0465896e3093f73f5ab4/tegra-x1-wddm/docs/four-board-lite-20261130/permanent-permission.json). The SD update passed a planned boot, Code 0/hash verification and an 8 MiB write/flush/readback check; it runs SDR104 after a rejected one-tap DDR200 window. Bluetooth/Wi-Fi basic operation retain their earlier owner acceptance. Actual DDR200 operation, throughput and crash-dump capture remain unverified. Each driver directory must contain its final `.inf`, `.sys` and `.cat`; signing the SYS must precede catalog generation. The installation scripts expect these directory names:
 
 ```text
 Stage6Kit/
@@ -107,7 +107,7 @@ For these **Command Prompt** examples:
 
 Replace these letters with the ones actually assigned in the maintenance environment. Identify WINARM by its label, 80 GiB size and saved card identity. Existing installations should use [the update procedure](#6-update-an-existing-installation); applying an image over an existing Windows directory is not an update.
 
-Use maintenance WinPE with the matching nvtsdhc/firmware partition view. A host that sees the physical GPT instead can encode different partition identifiers in BCD. The Windows volume and boot files must ultimately resolve in the WINARM-only MBR view used on the Lite.
+Use maintenance WinPE with the matching nvtsdhc/firmware partition view. A host that sees the physical GPT instead can encode different partition identifiers in BCD. The Windows volume and boot files must resolve in the same synthetic MBR view used on the Lite: WINARM only or WINARM plus FAT32, according to the shared header.
 
 Inspect the available editions, then apply the ARM64 edition that matches your license. Replace `N` with its index:
 
@@ -208,13 +208,21 @@ At the desktop:
 - In Advanced system settings → Performance → Advanced → Virtual memory, select the Windows volume and set **512 MB initial / 2048 MB maximum** if using the agreed paging configuration. The firmware must include `SWITCH_LITE_BOOT_SD=1` so Windows sees a fixed boot slot.
 - Use the built-in controls according to the [mapping table](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/SwitchSensor/README.md). Capture toggles the desktop mapping; gamepad compatibility is described there.
 
+### Repeated sleep and wake
+
+On 2026-11-08, the owner confirmed that **switchpwrbtn 1.0.0.4** restores the display and normal input after repeated short power-button screen-off/wake cycles. Runtime counters recorded **12 Power Down reports and 12 Wake Up reports**; Windows recorded paired Modern Standby entry/exit events and SSH remained reachable after wake. This is the tested **S0 Modern Standby screen-off/wake** path. It is not SC7 deep sleep or S4 hibernation. Long-duration idle and the Windows sleep-menu entry path are not established by this short-button test. The tested [1.0.0.4 source](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/tree/hdh001-winarm-bounded-write/drivers/SwitchPowerButton) is included in the default driver branch and the paired firmware submodule. Install the rebuilt 1.0.0.4 package to use the correction.
+
+Long-duration screen-off on battery has subsequently hung and required a forced power-off. This remains unresolved; the short-button test above does not establish reliable long-duration standby. [Current power results](power-performance.md#current-sleepwake-work)
+
 For the optional clock configuration, use [woa-lite-home-performance.ini](woa-lite-home-performance.ini) in place of the baseline INI. It requests CPU `1996800` kHz and RAM `2100000` kHz, with automatic fan control. The test Lite read back CPU 1996.8 MHz and RAM 1866 MHz after BPMP rounding. Check actual readings rather than treating a requested rate as an achieved rate. GPU overclocking is not enabled. Setting `cpu_oc=0` and `ram_oc=1600000` returns to the normal boot request.
 
 Speaker playback, Wi-Fi, Bluetooth and brightness have hardware results in [porting status](PORTING.md). Normal Windows shutdown and native restart have owner-confirmed physical passes on the tested Lite. Use SwitchBattery **1.0.0.8** or later and the normal R6 firmware, which uses PMC reset for restart and disables diagnostic fan pulses. Wait for complete power removal before taking out the card. USB-C, headphone switching and other unaccepted functions remain listed in porting status. Keep extra test tones disabled.
 
 ## 6. Update an existing installation
 
-Back up the current boot files and Windows installation, then assemble the complete matching kit from step 2. Keep the same card-specific storage header and WINARM-only view. Driver updates do not require formatting, reapplying Windows or resetting OOBE.
+Include **SwitchBattery 1.0.0.11 or later** for BQ24193 automatic charge termination and the eight-hour safety timer. It preserves existing charging limits and works without the optional USB-C PD resource. Configuration readback passed on the Lite; full-charge/recharge acceptance remains pending. [Charging policy](power-performance.md#charge-termination)
+
+Back up the current boot files and Windows installation, then assemble the complete matching kit from step 2. Keep the same card-specific storage header and matching partition view in BL33 and the SD miniport. Driver updates do not require formatting, reapplying Windows or resetting OOBE.
 
 From an elevated Command Prompt **inside the installed Windows**, run:
 
@@ -232,7 +240,7 @@ call Install-LiteTouch.cmd offline W:\
 call Install-LiteSystem.cmd offline W:\
 ```
 
-These commands cover the touch/controller and complete system kit. They retain the existing certificate requirement. An nvtsdhc update is a separate boot-critical operation: stage its signed INF offline with DISM and deploy the matching BL33 together, before the next Lite boot. If only unrelated device drivers changed, keep the working storage pair.
+These commands cover the touch/controller and complete system kit. They retain the existing certificate requirement. An nvtsdhc update is a separate boot-critical operation: use its complete signed INF/SYS/CAT package through offline DISM or online PnPUtil, then restart if requested and verify both the selected INF version and active SYS hash. A prior bound INF labelled 0.4.0.1 had a separately replaced SYS, so the package label alone was misleading. Back up the live SYS as well as the exported DriverStore package. If the card header or partition view changes, update BL33 and the miniport together before booting. If only the miniport implementation changes and the header/view is identical, retain the matching working BL33. The 0.5.1.1 package keeps that FAT32-visible view and adds SDR104/DDR200 crash-dump takeover; actual dump capture requires separate validation.
 
 When a release requires new firmware, replace the matching files under `switchroot/woa-lite-home/` while the card is connected to the maintenance computer. Keep the existing Hekate name and settings. Check the installed driver version in Device Manager or `pnputil /enum-drivers` after boot; successful DISM staging alone does not prove the active device selected the new driver.
 
@@ -245,8 +253,9 @@ When a release requires new firmware, replace the matching files under `switchro
 | Setup cannot configure Windows or reports an unexpected restart | Preserve `Windows\Panther`, `Windows\Panther\UnattendGC` and the SYSTEM hive before diagnosing the specific failed phase. Old per-machine registry workarounds are not installation steps. |
 | No Wi-Fi option | Matching runtime BL33, `SwitchWOA\Wifi\WifiPrepare.efi`, complete board firmware/NVRAM pair, active `switchwifi` binding and the retained Windows WLAN components. [Diagnostics](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/SwitchWifi/README.md#on-device-status) |
 | No Bluetooth toggle | Retained Windows Bluetooth components, BTH0 enumeration, signed `switchbt` binding and the BCM4356A3 patch. Use the [Bluetooth status tool](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/kits/Switch-Bluetooth/Bluetooth.ps1) before changing boot markers. |
+| Power-button wake on an older driver | Use the tested switchpwrbtn 1.0.0.4 source/package. Repeated short-button screen-off/wake passed on the Lite; see [test scope](#repeated-sleep-and-wake). |
 | Temporary pagefile warning | Fixed SD slot ACPI profile, requested paging size and enough free space on WINARM. Inspect actual pagefile creation. |
-| Fan keeps running after the screen turns black | Shutdown has not completed. Follow the current [power notes](power-performance.md); pre-Windows power-off success does not establish Windows shutdown success. |
+| Fan keeps running after choosing Shut down | Shutdown has not completed. Follow the current [power notes](power-performance.md); pre-Windows power-off success does not establish Windows shutdown success. |
 
 ## Firmware and driver build reference
 
@@ -256,14 +265,14 @@ The boot chain is **Hekate → BL31 → BL33 → Windows Boot Manager → Window
 
 | File | Source and role |
 |---|---|
-| `bl31.bin` | LineageOS Nintendo ARM Trusted Firmware at `85081cab2050051ea6e93206ef0f80bc0676e613`, with this repository's four ATF patches. Runs at EL3 and provides PSCI, including Lite shutdown and native restart. |
+| `bl31.bin` | LineageOS Nintendo ARM Trusted Firmware at `85081cab2050051ea6e93206ef0f80bc0676e613`, with this repository's five ATF patches. Runs at EL3 and provides PSCI, including Lite shutdown and native restart. |
 | `bl33.bin` | This WinX branch built with EDK2 `edk2-stable202402`, prefixed with a 4 KiB Hekate entry stub. Provides UEFI, ACPI, display and the card-specific WINARM boot view. |
 
 Use the workspace created in step 1. The build steps add these directories:
 
 ```text
 switch-lite-build/
-  NintendoSwitchPkg/       WinX and its WindowsDrivers submodule
+  NintendoSwitchPkg/       WinX and vendored model-specific Windows driver sources
   card-backup.img          private input used in step 1
   atf/                    pinned BL31 source
   edk2/                   pinned BL33 build environment
@@ -319,7 +328,7 @@ git -C atf checkout 85081cab2050051ea6e93206ef0f80bc0676e613
   atf out/firmware --cross-prefix "$GCC5_AARCH64_PREFIX"
 ```
 
-The builder applies patches `0001` through `0004` from `patches/atf` automatically and writes **`out/firmware/bl31.bin`**. Its default is native PMC/Hekate restart with diagnostic fan pulses disabled. It checks the BL31 entry address against Hekate's `0xFFF00000` load address. `TARGET_SOC=t210` is the upstream shared platform name; the added T214 behavior is selected by the B01 chip check.
+The builder applies patches `0001` through `0005` from `patches/atf` automatically and writes **`out/firmware/bl31.bin`**. Its default is native PMC/Hekate restart with diagnostic fan pulses disabled. On T210B01, patch `0005` also masks asynchronous exceptions before entering BL33; the exception level and stack selection remain unchanged. The builder checks the BL31 entry address against Hekate's `0xFFF00000` load address. `TARGET_SOC=t210` is the upstream shared platform name; the added T214 behavior is selected by the B01 chip check. Experimental sleep patches are maintained only on [`sc7-test`](https://github.com/ruje0504-2/winx/tree/sc7-test).
 
 For later rebuilds, reuse the patched `atf` checkout and rerun the Python command. The builder recognizes its already-applied patches. The [ATF reference](../../patches/atf/README.md) explains the NX build parameters and optional diagnostic flags.
 
@@ -332,9 +341,10 @@ git clone --branch edk2-stable202402 --depth 1 \
   https://github.com/tianocore/edk2.git edk2
 git -C edk2 submodule update --init --recursive
 git -C edk2 apply ../NintendoSwitchPkg/patches/edk2/0001-XhciDxe-write-combined-DMA-buffers.patch
+git -C edk2 apply ../NintendoSwitchPkg/patches/edk2/0002-BaseTools-guard-UINT8_MAX.patch
 ```
 
-This patch is applied to EDK2, not to `NintendoSwitchPkg`. Apply it only once to a fresh checkout; retain the patched tree for later builds. The historical numbered WinX patch bundles are already integrated into this branch.
+These patches apply to the pinned EDK2 checkout. Patch `0001` supplies the existing UEFI xHCI buffer attributes; patch `0002` avoids redefining `UINT8_MAX` when the host SDK already provides it, fixing the observed BaseTools compilation error. They are build/USB adaptations and do not implement SC7 sleep. Apply them once to a fresh checkout and retain the patched tree for later builds. Keep Brotli and libfdt at the commits recorded by EDK2; use `git submodule update --init --recursive`, rather than substituting their latest branches. The historical numbered WinX patch bundles are already integrated into this branch.
 
 **2. Supply the NTFS UEFI driver and card header.** Download the ARM64 read-only binary from [NTFS-3G UEFI 1.9](https://github.com/pbatard/ntfs-3g/releases/tag/1.9):
 
@@ -347,7 +357,7 @@ import hashlib
 p = Path("NintendoSwitchPkg/LiteSdTest/ntfs_aa64_ro.efi")
 assert hashlib.sha256(p.read_bytes()).hexdigest() == "c04d008d79b4add54a2a770fb904b0df89ae7b1ea63d2d7e5d273145f4106a45"
 PY
-test -f NintendoSwitchPkg/WindowsDrivers/drivers/Tegra210Sdhc/src/winarm-target.h
+test -f NintendoSwitchPkg/WindowsDrivers/t214/Hoag/drivers/Tegra210Sdhc/src/winarm-target.h
 ```
 
 The header must be the one generated for this card in step 1. It is shared with the Windows nvtsdhc build. The external NTFS binary and card header are deliberately excluded from Git.
@@ -380,17 +390,21 @@ build -a AARCH64 -t GCC5 -b RELEASE -n 8 -p NintendoSwitchPkg/NintendoSwitch.dsc
   -D SWITCH_LITE_XUSB=1 -D SWITCH_LITE_SIO=1
 ```
 
-For the in-progress sleep/wake candidate, also pass `-D SWITCH_LITE_SLEEP=1`
-and stage the matching `switchpwrbtn` package. That option adds the PMIC wake
-interrupt, independently of the processor power backend. Do not install
-`tegra214pep` in a normal deployment: its boot-start configuration caused a cold-boot
-`0xc000000f` failure. The experimental C7/CC6 backend requires a separate explicit
-`SWITCH_LITE_PROCESSOR_IDLE=1` development build and is not boot-validated.
-Keep the card header identical to the selected hidden
-or FAT32-visible SD miniport. See [current work and acceptance](PORTING.md).
+Keep the card header identical to the selected hidden or FAT32-visible SD
+miniport. The default branch does not include experimental processor power,
+PMIC wake-interrupt or SC7 context code. SC7 deep-sleep development lives only on
+[`sc7-test`](https://github.com/ruje0504-2/winx/tree/sc7-test), with its matching
+driver branch. S4 hibernation is unsupported and its implementation remains
+removed. See [current work and acceptance](PORTING.md).
 
-S4 hibernation is not supported; the experimental implementation has been
-removed. Direct retained-memory sleep and wake remain under development.
+The `vulkan-test` branch separately provides opt-in ordinary S0 power-button
+wake resources with `-D SWITCH_LITE_POWER_IRQ=1`, requiring the existing
+`SWITCH_LITE_POWER=1` profile and `switchpwrbtn` 1.0.0.5. It adds PWRB's
+`_S0W=3`, PMC_CNTRL and GSI 118; it does not enable SC7 or change the default
+build command above. This source/build/model candidate has no recorded physical
+S0-wake interrupt acceptance. The tested `switchpwrbtn` 1.0.0.4 polling path
+remains the hardware baseline. Keep the matching driver and table together;
+older firmware uses the polling path.
 
 This selects the Lite boot/storage, touch, power, audio, Bluetooth, Wi-Fi preparation, SIO and B01 USB profile. It uses Microsoft Basic Display in Windows; the flags do not enable GPU acceleration. The generic `Tools/build.sh` / `build-woa.sh` defaults select a different profile, so use the explicit command above for this guide.
 
@@ -433,10 +447,12 @@ Build Windows packages with LLVM `clang-cl` / `lld-link` and ARM64 WDK/SDK heade
 
 | Packages | Build entry |
 |---|---|
-| nvtsdhc | [build-miniport.sh](../hdh001-lab/build-miniport.sh), `winarm` profile and `winarm/nvtsdhc.inf` |
+| nvtsdhc | [build-miniport.sh](../hdh001-lab/build-miniport.sh), `winarm-sdr104` profile for SDR104/ADMA2, and `winarm/nvtsdhc.inf`; DDR200 needs the additional define below |
 | GPIO, I2C, touch, power button, fan, battery, RTC, Bluetooth, SIO, USB mailbox | [LiteTouch/build-drivers.sh](../../LiteTouch/build-drivers.sh), with the `WindowsDrivers` tree and an output directory; pair each output with its matching source INF/CDF |
 | Audio | [SwitchAudio/build-arm64.sh](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/SwitchAudio/build-arm64.sh) |
 | Wi-Fi | [SwitchWifi build and packaging](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/SwitchWifi/README.md#build-and-test) using KMDF 1.33 / NetAdapterCx 2.2 / WiFiCx 1.0 |
 | Desktop checks | [LiteTouch/build-check.sh](../../LiteTouch/build-check.sh) and [LitePerformanceCheck/build.sh](../../Tools/LitePerformanceCheck/build.sh) |
+
+The shell helper's `winarm` profile is the earlier 3.3 V profile; use `winarm-sdr104` for SDR104/ADMA2. To reproduce the DDR200-enabled 0.5.1.1 build, compile with all three definitions: `NV_T210_LITE_WINARM_WRITE=1`, `NV_T214_SDR104=1`, and `NV_T214_DDR200=1`. The helper does not currently expose a DDR200 preset. The Windows `tools/Build-Driver.ps1` accepts these through `-Defines 'NV_T210_LITE_WINARM_WRITE=1','NV_T214_SDR104=1','NV_T214_DDR200=1'`. Use a separate output directory and the same generated card header. The INF version alone does not select a timing mode. [DDR200 and dump diagnostics](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/Tegra210Sdhc/README.md#ddr200-fallback-evidence-0511)
 
 Sign every final SYS, generate the CAT from the exact INF/SYS bytes with the package's CDF and MakeCat, then sign the CAT. Keep the public certificate with the kit. Build success, package installation and physical acceptance are separate results; consult the linked device notes for the current evidence. Earlier debugging history remains in Git.
